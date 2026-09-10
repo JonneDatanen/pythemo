@@ -41,7 +41,13 @@ class ThemoConnectionError(Exception):
 
 
 class ThemoClient:
-    """A class to represent a client for interacting with Themo API."""
+    """A class to represent a client for interacting with Themo API.
+
+    Authentication is sent per-request (``Authorization`` header on each API
+    call), so the passed ``httpx.AsyncClient`` is never mutated and is safe to
+    share. (Before 0.3.3, :meth:`authenticate` stamped the bearer token onto
+    the shared client's headers, leaking it into unrelated requests.)
+    """
 
     def __init__(
         self,
@@ -54,13 +60,21 @@ class ThemoClient:
         Args:
             username: The username for authentication
             password: The password for authentication
-            client: Optional custom httpx AsyncClient instance
+            client: Optional custom httpx AsyncClient instance. May be shared:
+                authentication is sent per-request, the client is never mutated.
 
         """
         self._client = client if client is not None else httpx.AsyncClient()
+        self._token: str | None = None
         self._environments: list[dict[str, Any]] = []
         self.username = username
         self.password = password
+
+    def _auth_headers(self) -> dict[str, str]:
+        """Return the per-request authorization headers."""
+        if not self._token:
+            return {}
+        return {"Authorization": f"Bearer {self._token}"}
 
     async def authenticate(self) -> None:
         """Authenticate with the Themo API using the credentials."""
@@ -94,8 +108,9 @@ class ThemoClient:
             msg = "Authentication failed: No token received"
             raise ThemoAuthenticationError(msg)
 
-        # Add the token to the client headers
-        self._client.headers.update({"Authorization": f"Bearer {token}"})
+        # Store the token; it is sent per-request so the httpx client
+        # (possibly shared with other code) is never mutated.
+        self._token = token
 
         # Get environments
         await self.get_environments()
@@ -105,7 +120,9 @@ class ThemoClient:
         """Get all environments for the authenticated user."""
         self._environments = cast(
             "list[dict[str, Any]]",
-            await request(self._client, "get", "api/environments"),
+            await request(
+                self._client, "get", "api/environments", headers=self._auth_headers()
+            ),
         )
         return self._environments
 
@@ -130,6 +147,7 @@ class ThemoClient:
                     "get",
                     f"api/environments/{env_id}/devices",
                     params={"state": True},
+                    headers=self._auth_headers(),
                 ),
             )
             for device_data in env_devices:
@@ -164,6 +182,7 @@ class ThemoClient:
                 "get",
                 f"api/environments/{environment_id}/devices/{device_id}",
                 params={"state": True},  # Always request state data
+                headers=self._auth_headers(),
             )
         except Exception as e:
             msg = "Failed to get device data"
@@ -184,6 +203,7 @@ class ThemoClient:
                 self._client,
                 "get",
                 f"api/environments/{environment_id}/devices/{device_id}/schedules",
+                headers=self._auth_headers(),
             ),
         )
 
@@ -199,6 +219,7 @@ class ThemoClient:
             "post",
             f"api/environments/{environment_id}/devices/{device_id}/commands/message",
             json={"CLights": 1 if state else 0},
+            headers=self._auth_headers(),
         )
 
     async def set_device_temperature(
@@ -213,6 +234,7 @@ class ThemoClient:
             "post",
             f"api/environments/{environment_id}/devices/{device_id}/commands/message",
             json={"CMT": temperature},
+            headers=self._auth_headers(),
         )
 
     async def set_device_mode(
@@ -231,6 +253,7 @@ class ThemoClient:
             "post",
             f"api/environments/{environment_id}/devices/{device_id}/commands/message",
             json={"CMode": mode},
+            headers=self._auth_headers(),
         )
 
     async def update_schedule(
@@ -249,4 +272,5 @@ class ThemoClient:
                 "Name": schedule_name,
                 "Active": True,
             },
+            headers=self._auth_headers(),
         )
