@@ -9,6 +9,11 @@ if TYPE_CHECKING:
 class Device:
     """A class to represent a Themo device and manage its state and attributes."""
 
+    #: Schedules whose ``Parameter`` is this value set the heating target. A
+    #: device can also have an upper-limit schedule (``MaxTemperature``) active
+    #: at the same time; it is a safety limit, not a preset.
+    HEATING_PARAMETER: ClassVar[str] = "MinTemperature"
+
     STATE_ATTRIBUTES: ClassVar[dict[str, str]] = {
         "floor_temperature": "FloorT",
         "info": "Info",
@@ -37,6 +42,7 @@ class Device:
         self.device_id: str | None = None
 
         self.active_schedule: str | None = None
+        self.active_schedule_id: int | str | None = None
         self.available_schedules: list[str] = []
 
         self.floor_temperature: float | None = None
@@ -57,6 +63,10 @@ class Device:
         """Update device attributes."""
         self.name = data.get("Name")
         self.device_id = data.get("DeviceId")
+
+        active_schedule_id = data.get("ActiveScheduleId")
+        if active_schedule_id is not None:
+            self.active_schedule_id = active_schedule_id
 
         state_data: dict[str, Any] = data.get("State", {})
         self._update_state_attributes(state_data)
@@ -88,11 +98,40 @@ class Device:
         self._update_schedules(schedules_data)
 
     def _update_schedules(self, schedules_data: list[dict[str, Any]]) -> None:
-        """Update device schedules based on the provided data."""
-        self.available_schedules = [schedule["Name"] for schedule in schedules_data]
-        for schedule in schedules_data:
-            if schedule["Active"]:
-                self.active_schedule = schedule["Name"]
+        """Update device schedules based on the provided data.
+
+        Only heating schedules are offered. A device may have its upper-limit
+        schedule active at the same time, and it must not become the preset:
+        the active heating schedule is resolved by ``ActiveScheduleId`` and
+        falls back to the ``Active`` flag among the heating schedules.
+        """
+        heating_schedules = [
+            schedule
+            for schedule in schedules_data
+            if schedule.get("Parameter", self.HEATING_PARAMETER)
+            == self.HEATING_PARAMETER
+        ]
+        self.available_schedules = [schedule["Name"] for schedule in heating_schedules]
+
+        active = None
+        if self.active_schedule_id is not None:
+            active = next(
+                (
+                    schedule
+                    for schedule in heating_schedules
+                    if str(schedule.get("Id")) == str(self.active_schedule_id)
+                ),
+                None,
+            )
+        if active is None:
+            active = next(
+                (schedule for schedule in heating_schedules if schedule.get("Active")),
+                None,
+            )
+
+        self.active_schedule = active["Name"] if active else None
+        if active is not None:
+            self.active_schedule_id = active.get("Id")
 
     def _update_state_attributes(self, state_data: dict[str, Any]) -> None:
         """Update device state attributes."""
@@ -160,3 +199,4 @@ class Device:
         )
 
         self.active_schedule = schedule_name
+        self.active_schedule_id = schedule_id
