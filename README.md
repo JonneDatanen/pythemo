@@ -36,6 +36,16 @@ To use this library, you need to:
 3. Fetch devices using the `get_all_devices()` method.
 4. For each device, you can fetch and update its state, control its attributes, and manage its schedules using methods provided in the `Device` class.
 
+### Schedules
+
+`device.available_schedules` lists the device's heating schedules and
+`device.active_schedule` is the one currently running; switch with
+`await device.set_active_schedule("Eco")`.
+
+A device can also have an upper-limit schedule (`Parameter: MaxTemperature`)
+active at the same time. That schedule caps the floor temperature, it is not a
+heating preset, so it is not listed and never becomes `active_schedule`.
+
 ## Dependencies
 
 - `httpx`: A fully featured HTTP client for Python 3.
